@@ -1,0 +1,43 @@
+{
+  "id": "P07",
+  "projeto": "PROFDIGITAL",
+  "estado": "candidato; não instalado",
+  "origem": "Inventário R3 v6, 31/12/2026",
+  "sha256_origem": "f9faf5dcb4e387e80a253a5821954838692f3891fb1695da1a1b76c26f9b28eb",
+  "arquivos_originais": [
+    {
+      "path": "profdigital/__init__.py",
+      "sha256": "e71bcdfe06fad6729eab94c44797527dc02b4cfdc355ab1918dfcc42ae5d3690"
+    },
+    {
+      "path": "profdigital/app.py",
+      "sha256": "cc34ac6d7afa7637540e950525f9d6ae0a3470c39300447beba803ef75f348c0"
+    },
+    {
+      "path": "profdigital/core.py",
+      "sha256": "87aa8166c1f1ad767d3a70d8e47f54b774ea87683d6860f966cb7db5adbf8645"
+    },
+    {
+      "path": "requirements-tested.txt",
+      "sha256": "5be72c3b8b9887d8b89bb331bf94b87c12ad094a2c8e2b7197b0f7469c578d3f"
+    },
+    {
+      "path": "requirements.txt",
+      "sha256": "915d65582bcc3b80661933f43a6bcc4ac70978c2a1c42aa52d78eede32cc7465"
+    },
+    {
+      "path": "tests/smoke_ui.py",
+      "sha256": "59ae61994b84ea24107f7dcded1dfe1f786b61efab91b605923a3be972eba5c0"
+    },
+    {
+      "path": "tests/test_core.py",
+      "sha256": "ce3ab16f23c01c81fa8fe9a646ddd64741a1e084b4967fa55fb77c50e2180955"
+    },
+    {
+      "path": "tests/test_silent_r011.py",
+      "sha256": "ee3a68510de22a1480e88781f2cd5c1a4dd9e97a70a3dfeee80930a2aa4407d5"
+    }
+  ],
+  "excluidos_total": 36,
+  "limites": []
+}
