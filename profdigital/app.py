@@ -188,13 +188,8 @@ class App(QMainWindow):
         if self.worker and self.worker.isRunning():e.ignore();self.status.setText("Aguarde a exportação.");return
         super().closeEvent(e)
 def main():
-    import argparse
-    parser=argparse.ArgumentParser(description="PROFDIGITAL P07 - candidato local")
-    parser.add_argument("--version",action="version",version="PROFDIGITAL 0.1.1 candidato")
-    parser.add_argument("--profile",type=Path,default=BASE/"dados-r011-candidate",help="pasta de perfil escolhida")
-    args=parser.parse_args()
-    app=QApplication([sys.argv[0]]);app.setApplicationName("PROFDIGITAL")
-    folder=args.profile
+    app=QApplication(sys.argv);app.setApplicationName("PROFDIGITAL")
+    folder=BASE/"dados"
     w=App(Store(folder));w.show();return app.exec()
 if __name__=="__main__":raise SystemExit(main())
 

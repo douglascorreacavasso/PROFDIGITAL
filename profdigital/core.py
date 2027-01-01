@@ -150,7 +150,6 @@ def export(store,lesson,out_parent,video=True):
     target=out_parent/("aula-"+lesson["id"]+"-r"+str(lesson["revision"]))
     fail(not target.exists(),"Exportação existente; não sobrescreve")
     total=sum(s["duration"] for s in lesson["steps"]);fail(total<=3600,"Aula acima de 1h")
-    has_audio=any(s["audio"] is not None for s in lesson["steps"])
     with tempfile.TemporaryDirectory(dir=out_parent,prefix=".profdigital-") as tmp:
         d=Path(tmp);final=d/"final";final.mkdir();rows=[];vtt=[];t=0;clips=[]
         for i,s in enumerate(lesson["steps"],1):
@@ -159,9 +158,8 @@ def export(store,lesson,out_parent,video=True):
             if video:
                 bin=shutil.which("ffmpeg");fail(bin is not None,"FFmpeg não localizado")
                 clip=f"clip-{i:03}.mp4";clips.append(clip)
-                inp=([ "-i",str(secure_file(store.media,s["audio"]["file"]))] if s["audio"] else ["-f","lavfi","-i","anullsrc=r=48000:cl=stereo"]) if has_audio else []
-                aud=["-af","apad","-c:a","aac","-ar","48000","-ac","2"] if has_audio else ["-an"]
-                ff([bin,"-hide_banner","-loglevel","error","-nostdin","-loop","1","-framerate","25","-i",str(final/name),*inp,"-t",str(s["duration"]),"-c:v","libx264","-pix_fmt","yuv420p","-r","25",*aud,"-threads","2",clip],d)
+                inp=[ "-i",str(secure_file(store.media,s["audio"]["file"]))] if s["audio"] else ["-f","lavfi","-i","anullsrc=r=48000:cl=stereo"]
+                ff([bin,"-hide_banner","-loglevel","error","-nostdin","-loop","1","-framerate","25","-i",str(final/name),*inp,"-t",str(s["duration"]),"-af","apad","-c:v","libx264","-pix_fmt","yuv420p","-r","25","-c:a","aac","-ar","48000","-ac","2","-threads","2",clip],d)
         (final/"legendas.srt").write_text("\n".join(rows),encoding="utf-8")
         (final/"legendas.vtt").write_text("WEBVTT\n\n"+"\n".join(vtt),encoding="utf-8")
         esc=html.escape;items=[]
@@ -170,17 +168,14 @@ def export(store,lesson,out_parent,video=True):
         quiz="".join("<li>"+esc(q["question"])+"<ol>"+"".join("<li>"+esc(o)+"</li>" for o in q["options"])+"</ol></li>" for q in lesson["quiz"])
         (final/"material.html").write_text('<!doctype html><meta charset="utf-8"><title>'+esc(lesson["title"])+'</title><style>body{max-width:900px;margin:auto;font:18px system-ui}img{max-width:100%}article{margin:2rem 0}</style><h1>'+esc(lesson["title"])+"</h1>"+"".join(items)+"<h2>Exercícios</h2><ol>"+quiz+"</ol>",encoding="utf-8")
         (final/"aula.json").write_bytes(canonical(lesson))
-        measured=None;audio_tracks=None
+        measured=None
         if video:
             (d/"lista.txt").write_text("\n".join("file '"+n+"'" for n in clips),encoding="utf-8")
             ff([bin,"-hide_banner","-loglevel","error","-nostdin","-f","concat","-safe","1","-i","lista.txt","-c","copy",str(final/"aula.mp4")],d)
             probe=shutil.which("ffprobe");fail(probe is not None,"FFprobe não localizado")
             measured=float(ff([probe,"-v","error","-show_entries","format=duration","-of","default=noprint_wrappers=1:nokey=1",str(final/"aula.mp4")],d))
-            streams=json.loads(ff([probe,"-v","error","-show_entries","stream=codec_type","-of","json",str(final/"aula.mp4")],d))["streams"]
-            audio_tracks=sum(x["codec_type"]=="audio" for x in streams)
-            fail(audio_tracks==int(has_audio) and sum(x["codec_type"]=="video" for x in streams)==1,"Faixas de video/audio divergentes")
             fail(abs(measured-total)<=max(.15,.06*len(clips)),"Duração exportada divergente")
-        receipt={"schema":"profdigital.export/1","lessonId":lesson["id"],"revision":lesson["revision"],"lessonSha":digest_lesson(lesson),"duration":total,"videoDuration":measured,"videoGenerated":video,"audioTracks":audio_tracks,"audioMode":("wav-linked" if has_audio else "silent") if video else "not-rendered","published":False,"files":[{"path":p.name,"sha256":sha(p.read_bytes()),"bytes":p.stat().st_size} for p in sorted(final.iterdir())]}
+        receipt={"schema":"profdigital.export/1","lessonId":lesson["id"],"revision":lesson["revision"],"lessonSha":digest_lesson(lesson),"duration":total,"videoDuration":measured,"videoGenerated":video,"published":False,"files":[{"path":p.name,"sha256":sha(p.read_bytes()),"bytes":p.stat().st_size} for p in sorted(final.iterdir())]}
         (final/"recibo.json").write_bytes(canonical(receipt));fail(not target.exists(),"Destino existente");final.rename(target)
     return target,receipt
 
