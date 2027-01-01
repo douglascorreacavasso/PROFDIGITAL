@@ -4,7 +4,7 @@ from pathlib import Path
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QPen, QFontDatabase, QFont
 from PyQt6.QtWidgets import (QApplication,QWidget,QMainWindow,QVBoxLayout,QHBoxLayout,QFormLayout,QTabWidget,QLabel,QPushButton,QLineEdit,QListWidget,QTextEdit,QSpinBox,QCheckBox,QFileDialog,QMessageBox,QInputDialog)
-from .core import Store, step, export, render, validate
+from .core import Store, step, export, render, validate, verify_export
 STYLE="""QWidget{background:#091824;color:#e8f5fa;font-family:'Segoe UI';font-size:14px} QTabWidget::pane,QGroupBox{border:1px solid #345566;border-radius:12px;background:#102431} QTabBar::tab{background:#122b38;padding:12px 20px;border:1px solid #345566;border-radius:9px} QTabBar::tab:selected{color:#49d7ed;border-color:#49d7ed} QPushButton{background:#173d49;border:1px solid #49d7ed;border-radius:8px;padding:8px;color:#e8f5fa} QPushButton:hover{background:#1c5262} QLineEdit,QTextEdit,QListWidget,QSpinBox{background:#102431;border:1px solid #345566;border-radius:8px;padding:7px} QLabel#heading{color:#49d7ed;font-size:28px;font-weight:700} QLabel#status{color:#9edbea} QCheckBox{padding:6px}"""
 BASE=Path(__file__).resolve().parents[1]
 def init_font():
@@ -49,9 +49,15 @@ class Worker(QThread):
         try:
             p,r=export(self.store,self.lesson,self.d,self.video);self.result.emit(p,r)
         except Exception as e:self.error.emit(str(e))
+class AuditWorker(QThread):
+    result=pyqtSignal(object);error=pyqtSignal(str)
+    def __init__(self,folder,expected):super().__init__();self.folder=folder;self.expected=expected
+    def run(self):
+        try:self.result.emit(verify_export(self.folder,self.expected))
+        except Exception as e:self.error.emit(str(e))
 class App(QMainWindow):
     def __init__(self,store):
-        super().__init__();self.store=store;self.lesson=None;self.idx=None;self.worker=None;self.setWindowTitle("PROFDIGITAL • Estúdio de aulas");self.setWindowIcon(QIcon(str(BASE/"assets/P07-ICON.png")));self.setWindowFlags(Qt.WindowType.Window|Qt.WindowType.FramelessWindowHint);self.resize(1160,740);self.setStyleSheet(STYLE)
+        super().__init__();self.store=store;self.lesson=None;self.idx=None;self.worker=None;self.audit_worker=None;self.setWindowTitle("PROFDIGITAL • Estúdio de aulas");self.setWindowIcon(QIcon(str(BASE/"assets/P07-ICON.png")));self.setWindowFlags(Qt.WindowType.Window|Qt.WindowType.FramelessWindowHint);self.resize(1160,740);self.setStyleSheet(STYLE)
         central=QWidget();central.setObjectName("shell");central.setStyleSheet("QWidget#shell{border:1px solid #345566;border-radius:18px}");self.setCentralWidget(central);v=QVBoxLayout(central)
         bar=QHBoxLayout();h=DragLabel("PROFDIGITAL");h.setObjectName("heading");bar.addWidget(h);bar.addWidget(QLabel("Estúdio de aulas · evidência antes da publicação"));bar.addStretch()
         for label,func in [("—",self.showMinimized),("□",lambda:self.showNormal() if self.isMaximized() else self.showMaximized()),("×",self.close)]:
@@ -78,7 +84,7 @@ class App(QMainWindow):
         f=QFormLayout();self.question=QLineEdit();self.options=QLineEdit();self.correct=QSpinBox();self.correct.setRange(1,6);f.addRow("Pergunta",self.question);f.addRow("Alternativas separadas por |",self.options);f.addRow("Resposta correta (nº)",self.correct);v.addLayout(f)
         self.button("Acrescentar pergunta",self.add_quiz,v);self.quizzes=QListWidget();v.addWidget(self.quizzes);self.button("Testar resposta",self.quiz_try,v);self.button("Remover pergunta",self.remove_quiz,v);self.tabs.addTab(w,"03  Editor de lições")
         w=QWidget();v=QVBoxLayout(w);v.addWidget(QLabel("Revisão final e exportação local. Nenhum upload ou publicação automática."));self.review=QCheckBox("Conferi todos os passos, legendas, direitos e resultados observados.");v.addWidget(self.review);self.button("Aprovar revisão",self.approve,v)
-        self.video=QCheckBox("Gerar vídeo MP4 (FFmpeg / FFprobe)");self.video.setChecked(True);v.addWidget(self.video);self.export_btn=self.button("Exportar material, legendas e recibo",self.export_dialog,v);self.outlog=QTextEdit();self.outlog.setReadOnly(True);v.addWidget(self.outlog);self.tabs.addTab(w,"04  Exportação")
+        self.video=QCheckBox("Gerar vídeo MP4 (FFmpeg / FFprobe)");self.video.setChecked(True);v.addWidget(self.video);self.export_btn=self.button("Exportar material, legendas e recibo",self.export_dialog,v);self.audit_pin=QCheckBox("Comparar com a revisão aberta");v.addWidget(self.audit_pin);self.audit_btn=self.button("Verificar pacote exportado (somente leitura)",self.audit_dialog,v);self.outlog=QTextEdit();self.outlog.setReadOnly(True);v.addWidget(self.outlog);self.tabs.addTab(w,"04  Exportação")
     def refresh_library(self):
         self.library.clear();self.ids=[]
         for x in self.store.list():self.ids.append(x["id"]);self.library.addItem(x["title"]+" · r"+str(x["revision"]))
@@ -179,18 +185,33 @@ class App(QMainWindow):
         x=self.required();folder=QFileDialog.getExistingDirectory(self,"Pasta para exportação")
         if not folder:return
         self.start_export(folder,self.video.isChecked())
+    def audit_dialog(self):
+        folder=QFileDialog.getExistingDirectory(self,"Pasta de pacote exportado")
+        if folder:self.start_audit(folder,self.audit_pin.isChecked())
+    def start_audit(self,folder,pin=False):
+        if (self.audit_worker and self.audit_worker.isRunning()) or (self.worker and self.worker.isRunning()):raise ValueError("Operação local ativa")
+        expected=json.loads(json.dumps(self.required())) if pin else None
+        self.audit_btn.setEnabled(False);self.export_btn.setEnabled(False)
+        self.audit_worker=AuditWorker(folder,expected);self.audit_worker.result.connect(self.audit_done);self.audit_worker.error.connect(self.audit_error);self.audit_worker.start()
+        self.status.setText("Verificando integridade local; nenhuma alteração de arquivos.")
+    def audit_done(self,r):
+        self.outlog.setPlainText(json.dumps(r,ensure_ascii=False,indent=2));self.status.setText("Integridade do pacote verificada localmente; não é assinatura.");self.audit_btn.setEnabled(True);self.export_btn.setEnabled(True)
+    def audit_error(self,message):
+        self.outlog.setPlainText("HOLD: "+message);self.status.setText("Verificação recusada.");self.audit_btn.setEnabled(True);self.export_btn.setEnabled(True)
     def start_export(self,folder,video):
+        if self.audit_worker and self.audit_worker.isRunning():raise ValueError("Verificação ativa")
         if self.worker and self.worker.isRunning():raise ValueError("Exportação ativa")
-        self.export_btn.setEnabled(False);self.worker=Worker(self.store,json.loads(json.dumps(self.required())),folder,video);self.worker.error.connect(self.export_error);self.worker.result.connect(self.export_done);self.worker.start()
-    def export_error(self,s):self.status.setText("Falha de exportação: "+s);self.export_btn.setEnabled(True)
-    def export_done(self,p,r):self.outlog.setPlainText("Exportação local: "+str(p)+"\n"+json.dumps(r,ensure_ascii=False,indent=2));self.status.setText("Material exportado; não publicado.");self.export_btn.setEnabled(True)
+        self.audit_btn.setEnabled(False);self.export_btn.setEnabled(False);self.worker=Worker(self.store,json.loads(json.dumps(self.required())),folder,video);self.worker.error.connect(self.export_error);self.worker.result.connect(self.export_done);self.worker.start()
+    def export_error(self,s):self.audit_btn.setEnabled(True);self.status.setText("Falha de exportação: "+s);self.export_btn.setEnabled(True)
+    def export_done(self,p,r):self.audit_btn.setEnabled(True);self.outlog.setPlainText("Exportação local: "+str(p)+"\n"+json.dumps(r,ensure_ascii=False,indent=2));self.status.setText("Material exportado; não publicado.");self.export_btn.setEnabled(True)
     def closeEvent(self,e):
+        if self.audit_worker and self.audit_worker.isRunning():e.ignore();self.status.setText("Aguarde a verificação.");return
         if self.worker and self.worker.isRunning():e.ignore();self.status.setText("Aguarde a exportação.");return
         super().closeEvent(e)
 def main():
     import argparse
     parser=argparse.ArgumentParser(description="PROFDIGITAL P07 - candidato local")
-    parser.add_argument("--version",action="version",version="PROFDIGITAL 0.1.1 candidato")
+    parser.add_argument("--version",action="version",version="PROFDIGITAL 0.2.0 candidato")
     parser.add_argument("--profile",type=Path,default=BASE/"dados-r011-candidate",help="pasta de perfil escolhida")
     args=parser.parse_args()
     app=QApplication([sys.argv[0]]);app.setApplicationName("PROFDIGITAL")
