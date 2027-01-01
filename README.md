@@ -29,3 +29,19 @@ Arquivo ZIP candidato original verificado por SHA256; seleção não destrutiva 
 ## Publicação e dependências
 
 Esta seleção preserva apenas fontes textuais próprias revisadas, testes e fixtures sintéticas identificadas. Exclui executáveis, imagens, dados privados, capturas, provas locais, backups e fornecedores com aprovação pública pendente. Não equivale ao pacote executável completo; executar apenas em ambiente de desenvolvimento auditado. Nenhuma nova suíte foi executada nesta triagem.
+
+## R02 — auditoria local de material exportado
+A quarta bancada inclui **Verificar pacote exportado (somente leitura)**. Se desejado,
+marque a comparação com a revisão aberta para confrontar a aula aprovada em memória.
+O auditor trabalha em worker próprio, sem bloquear a interface; rejeita nomes fora do
+manifesto permitido, caminhos não canônicos, arquivos adicionais/ausentes e divergências
+de tamanho, SHA-256, revisão, aprovação e metadados declarados. A exportação também
+executa a auditoria antes de renomear atomicamente a pasta temporária. Nenhum arquivo
+do pacote é alterado durante a verificação.
+O recibo é uma verificação de consistência/integridade local, não assinatura digital,
+prova de autoria, auditoria de direitos ou nova análise da trilha audiovisual. Quem
+alterar material e reconstruir um recibo inteiro pode produzir outro pacote internamente
+consistente; mantenha a revisão esperada separadamente. A auditoria não publica nada.
+
+Testes: `python -m unittest discover -s tests -q`; `PYTHONPATH=. python tests/smoke_audit_r02.py`
+com Qt offscreen. FFmpeg/FFprobe são opcionais para material estático.

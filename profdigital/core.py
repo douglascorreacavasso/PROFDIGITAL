@@ -181,6 +181,66 @@ def export(store,lesson,out_parent,video=True):
             fail(audio_tracks==int(has_audio) and sum(x["codec_type"]=="video" for x in streams)==1,"Faixas de video/audio divergentes")
             fail(abs(measured-total)<=max(.15,.06*len(clips)),"Duração exportada divergente")
         receipt={"schema":"profdigital.export/1","lessonId":lesson["id"],"revision":lesson["revision"],"lessonSha":digest_lesson(lesson),"duration":total,"videoDuration":measured,"videoGenerated":video,"audioTracks":audio_tracks,"audioMode":("wav-linked" if has_audio else "silent") if video else "not-rendered","published":False,"files":[{"path":p.name,"sha256":sha(p.read_bytes()),"bytes":p.stat().st_size} for p in sorted(final.iterdir())]}
-        (final/"recibo.json").write_bytes(canonical(receipt));fail(not target.exists(),"Destino existente");final.rename(target)
+        (final/"recibo.json").write_bytes(canonical(receipt));verify_export(final,lesson);fail(not target.exists(),"Destino existente");final.rename(target)
     return target,receipt
 
+
+
+def _read_unique_json(path,limit,with_hash=False):
+    def pairs(values):
+        out={}
+        for k,v in values:
+            fail(k not in out,"JSON com chave duplicada");out[k]=v
+        return out
+    def bad_constant(_):raise ValueError("Número não finito")
+    with path.open("rb") as f:raw=f.read(limit+1)
+    fail(len(raw)<=limit,"JSON acima do limite")
+    value=json.loads(raw.decode("utf8"),object_pairs_hook=pairs,parse_constant=bad_constant)
+    return (value,sha(raw)) if with_hash else value
+
+def verify_export(folder,expected_lesson=None):
+    """Read-only integrity audit of local export files, not proof of authorship. """
+    root=Path(folder)
+    fail(root.is_dir() and not root.is_symlink() and not root.is_junction(),"Pasta de exportação inválida")
+    root=root.resolve()
+    def local(name):
+        fail(isinstance(name,str) and re.fullmatch(r"(recibo\.json|aula\.json|aula\.mp4|legendas\.(srt|vtt)|material\.html|passo-[0-9]{3}\.png)",name),"Nome de saída inválido")
+        p=root/name
+        fail(p.is_file() and not p.is_symlink() and not p.is_junction() and p.resolve().parent==root,"Arquivo de saída ausente ou não canônico")
+        return p
+    r,rsha=_read_unique_json(local("recibo.json"),2*1024*1024,True)
+    fail(type(r) is dict and set(r)=={"schema","lessonId","revision","lessonSha","duration","videoDuration","videoGenerated","audioTracks","audioMode","published","files"} and r["schema"]=="profdigital.export/1" and r["published"] is False,"Recibo de exportação inválido")
+    identifier(r["lessonId"]);fail(type(r["revision"]) is int and r["revision"]>=0,"Revisão inválida")
+    fail(type(r["lessonSha"]) is str and re.fullmatch(r"[a-f0-9]{64}",r["lessonSha"]),"Digest da aula inválido")
+    total=num(r["duration"],1,3600);fail(type(r["videoGenerated"]) is bool,"Modo de vídeo inválido")
+    lesson=validate(_read_unique_json(local("aula.json"),4*1024*1024),require_evidence=True)
+    fail(lesson["approval"] is not None and lesson["id"]==r["lessonId"] and lesson["revision"]==r["revision"] and digest_lesson(lesson)==r["lessonSha"],"Aula/revisão não corresponde ao recibo")
+    fail(math.isclose(sum(x["duration"] for x in lesson["steps"]),total,rel_tol=1e-12),"Duração da aula divergente")
+    matched=None
+    if expected_lesson is not None:
+        validate(expected_lesson,require_evidence=True)
+        fail(expected_lesson==lesson,"Aula exportada difere da revisão esperada")
+        matched=True
+    has_audio=any(x["audio"] is not None for x in lesson["steps"])
+    names={"aula.json","legendas.srt","legendas.vtt","material.html",*(f"passo-{i:03}.png" for i in range(1,len(lesson["steps"])+1))}
+    if r["videoGenerated"]:
+        names.add("aula.mp4");measured=num(r["videoDuration"],.01,3606)
+        fail(abs(measured-total)<=max(.15,.06*len(lesson["steps"])) and type(r["audioTracks"]) is int and r["audioTracks"]==int(has_audio) and r["audioMode"]==("wav-linked" if has_audio else "silent"),"Metadados de vídeo divergentes")
+    else:fail(r["videoDuration"] is None and r["audioTracks"] is None and r["audioMode"]=="not-rendered","Metadados de material sem vídeo divergentes")
+    entries=r["files"]
+    fail(type(entries) is list and len(entries)==len(names),"Manifesto incompleto")
+    seen=set()
+    for x in entries:
+        fail(type(x) is dict and set(x)=={"path","sha256","bytes"} and type(x["path"]) is str and x["path"] in names and x["path"] not in seen,"Entrada de manifesto inválida")
+        fail(type(x["sha256"]) is str and re.fullmatch(r"[a-f0-9]{64}",x["sha256"]) and type(x["bytes"]) is int and 0<=x["bytes"]<=20*1024**3,"Metadados de arquivo inválidos")
+        seen.add(x["path"]);p=local(x["path"])
+        fail(p.stat().st_size==x["bytes"],"Tamanho divergente: "+x["path"])
+        h=hashlib.sha256();n=0
+        with p.open("rb") as f:
+            for b in iter(lambda:f.read(1024*1024),b""):
+                n+=len(b);fail(n<=x["bytes"],"Arquivo mudou durante leitura");h.update(b)
+        fail(n==x["bytes"] and h.hexdigest()==x["sha256"],"Hash divergente: "+x["path"])
+    fail(seen==names and {p.name for p in root.iterdir()}==names|{"recibo.json"},"Arquivos de exportação ausentes ou adicionais")
+    _,endsha=_read_unique_json(local("recibo.json"),2*1024*1024,True)
+    fail(rsha==endsha,"Recibo mudou durante verificação")
+    return {"schema":"profdigital.export-integrity/1","integrity":True,"filesVerified":len(seen),"lessonSha":r["lessonSha"],"revision":r["revision"],"matchedExpectedRevision":matched,"videoGenerated":r["videoGenerated"],"receiptSha":rsha,"scope":"Integridade local e consistência declarada. Não é assinatura, auditoria de direitos, prova de autoria ou revalidação audiovisual."}
